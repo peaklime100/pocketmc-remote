@@ -57,6 +57,8 @@ if [[ "$RESULT" != "changed" ]]; then
   exit 0
 fi
 
+git config user.name >/dev/null 2>&1 || git config user.name "PocketMC Remote"
+git config user.email >/dev/null 2>&1 || git config user.email "pocketmc-remote@users.noreply.github.com"
 git add links.json
 git commit -m "Update public links"
 git push origin HEAD
