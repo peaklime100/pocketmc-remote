@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Opening PocketMC dashboard…</title>
+<style>
+  body{margin:0;background:#0d1117;color:#e6edf3;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:grid;place-items:center;min-height:100vh}
+  .box{max-width:520px;padding:28px;text-align:center}
+  p{color:#8b949e}
+  a{color:#2f81f7}
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>Opening dashboard…</h1>
+  <p id="msg">Looking up the current dashboard address.</p>
+  <p><a id="manual" href="/">Open manually</a></p>
+</div>
+<script>
+const msg = document.getElementById('msg');
+const manual = document.getElementById('manual');
+fetch('links.json?t=' + Date.now(), {cache:'no-store'})
+  .then(r => r.json())
+  .then(d => {
+    if(d.dashboard){
+      manual.href = d.dashboard;
+      msg.textContent = 'Redirecting to the current dashboard…';
+      location.replace(d.dashboard);
+    }else{
+      msg.textContent = 'The dashboard is currently offline. Try again after the tunnel is started.';
+    }
+  })
+  .catch(e => { msg.textContent = 'Could not load the current link: ' + e.message; });
+</script>
+</body>
+</html>

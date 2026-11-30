@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PocketMC Remote</title>
+<style>
+  :root{--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#e6edf3;--mut:#8b949e;--acc:#2f81f7;--ok:#3fb950;--bad:#f85149}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  .wrap{max-width:760px;margin:0 auto;padding:56px 20px}
+  h1{font-size:26px;margin:0 0 6px}
+  .sub{color:var(--mut);margin:0 0 28px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px}
+  .card h2{font-size:16px;margin:0 0 6px}
+  .card p{color:var(--mut);font-size:13px;margin:0 0 14px;min-height:38px}
+  a.btn{display:inline-block;background:var(--acc);color:#fff;text-decoration:none;padding:8px 14px;border-radius:6px;font-weight:600}
+  a.btn.sec{background:#30363d}
+  .status{margin-top:26px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:#11161d;font-size:13px;color:var(--mut)}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--mut);margin-right:7px;vertical-align:1px}
+  .dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--mut);word-break:break-all}
+  footer{margin-top:26px;color:var(--mut);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>⛏ PocketMC Remote</h1>
+  <p class="sub">Permanent entry point. The tunnel destinations may change; these addresses do not.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Dashboard</h2>
+      <p>Instances, console, players, properties, backups, addons, files, and network status.</p>
+      <a class="btn" id="dashboard" href="dashboard.html">Open dashboard</a>
+    </div>
+    <div class="card">
+      <h2>BlueMap</h2>
+      <p>Live 3D map of the Minecraft world.</p>
+      <a class="btn sec" id="bluemap" href="bluemap.html">Open map</a>
+    </div>
+  </div>
+
+  <div class="status" id="status"><span class="dot"></span>Checking current destination…</div>
+  <footer>Password required for the dashboard. This page only publishes the current public links.</footer>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+async function refresh(){
+  try{
+    const r = await fetch('links.json?t=' + Date.now(), {cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const dash = (d.dashboard || '').trim();
+    const blue = (d.bluemap || '').trim();
+    $('dashboard').href = dash || 'dashboard.html';
+    $('bluemap').href = blue || 'bluemap.html';
+    const when = d.updated ? new Date(d.updated).toLocaleString() : 'unknown';
+    const ok = !!(dash && blue);
+    $('status').innerHTML = '<span class="dot ' + (ok?'ok':'bad') + '"></span>' +
+      (ok ? 'Destinations updated ' + when : 'One or more destinations are offline') +
+      (dash ? '<br><br>Dashboard: <code>' + dash + '</code>' : '') +
+      (blue ? '<br>BlueMap: <code>' + blue + '</code>' : '');
+  }catch(e){
+    $('status').innerHTML = '<span class="dot bad"></span>Could not load links.json: ' + e.message;
+  }
+}
+refresh();
+setInterval(refresh, 30000);
+</script>
+</body>
+</html>
