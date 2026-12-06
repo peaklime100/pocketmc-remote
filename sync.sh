@@ -93,13 +93,21 @@ restart_tunnel() {
     url="$(tail -c +$((offset + 1)) "$logfile" 2>/dev/null \
       | grep -aoE 'https://[a-z0-9.-]+\.trycloudflare\.com' | tail -1)"
     if [ -n "$url" ]; then
-      printf '%s\n' "$url" > "$urlfile"
       log "new tunnel URL on port $port: $url"
-      for _ in $(seq 1 15); do
-        public_ok "$url" && return 0
+      local reachable=0
+      for _ in $(seq 1 60); do
+        if public_ok "$url"; then
+          reachable=1
+          break
+        fi
         sleep 2
       done
-      log "new tunnel URL published but not publicly reachable yet: $url"
+      printf '%s\n' "$url" > "$urlfile"
+      if [ "$reachable" = 1 ]; then
+        log "new tunnel on port $port is publicly reachable"
+      else
+        log "new tunnel URL not reachable yet; publishing anyway"
+      fi
       return 0
     fi
   done
