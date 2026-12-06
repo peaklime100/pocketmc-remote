@@ -25,3 +25,29 @@ The script reads:
 It rewrites `links.json`, commits only when the URLs changed, and pushes to the
 repository. The dashboard calls it automatically after a tunnel starts, and
 `pocketmc-watchdog.sh` re-checks it whenever either URL changes.
+
+## Boot automation
+
+`sync.sh` is the boot-safe updater. It waits for the network, starts the
+dashboard tunnel if it is missing, refreshes both URL files from the
+cloudflared logs, and publishes `links.json`.
+
+It is installed in three places:
+
+```text
+~/.local/bin/pocketmc-pages-sync.sh      -> symlink to sync.sh
+~/.config/autostart/pocketmc-pages-sync.desktop
+crontab: @reboot sleep 30 && .../pocketmc-pages-sync.sh
+crontab: */15 * * * * .../pocketmc-pages-sync.sh
+```
+
+Run it manually any time:
+
+```bash
+/home/peak/.local/bin/pocketmc-pages-sync.sh
+tail -f ~/.config/PocketMC/pages-sync.log
+```
+
+`pocketmc-watchdog.sh` also starts the dashboard tunnel (port 8091) when the
+dashboard is up but the tunnel is missing, so a reboot no longer leaves the
+GitHub Pages links pointing at a dead URL.
