@@ -30,7 +30,10 @@ repository. The dashboard calls it automatically after a tunnel starts, and
 
 `sync.sh` is the boot-safe updater. It waits for the network, starts the
 dashboard tunnel if it is missing, refreshes both URL files from the
-cloudflared logs, and publishes `links.json`.
+cloudflared logs, and publishes `links.json`. It also checks that each public
+URL actually answers and restarts an expired quick tunnel (with a 30-minute
+cooldown). A shared `/tmp/pocketmc-tunnel.lockdir` lock stops the watchdog and
+this script from starting duplicate tunnels.
 
 It is installed in three places:
 

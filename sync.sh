@@ -14,6 +14,8 @@ BLUE_FILE="$HOME/.config/PocketMC/bluemap-url.txt"
 DASH_LOG="$HOME/.config/PocketMC/remote-tunnel.log"
 BLUE_LOG="$HOME/.config/PocketMC/cloudflared.log"
 STATE="$HOME/.config/PocketMC/pages-links.state"
+DASH_RESTART="$HOME/.config/PocketMC/pages-restart-dash.state"
+BLUE_RESTART="$HOME/.config/PocketMC/pages-restart-blue.state"
 DASH_API="http://127.0.0.1:8091"
 LOCK="/tmp/pocketmc-pages-sync.lock"
 
@@ -25,8 +27,84 @@ log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 read_url() { [ -r "$1" ] && head -n 1 "$1" | tr -d '[:space:]' || true; }
 valid_url() { [[ "${1:-}" =~ ^https://[a-z0-9.-]+\.trycloudflare\.com/?$ ]]; }
 
+TUNNEL_LOCKDIR="/tmp/pocketmc-tunnel.lockdir"
+tunnel_lock_acquire() {
+  local old
+  for _ in 1 2 3; do
+    if mkdir "$TUNNEL_LOCKDIR" 2>/dev/null; then
+      echo $$ > "$TUNNEL_LOCKDIR/pid"
+      return 0
+    fi
+    old="$(cat "$TUNNEL_LOCKDIR/pid" 2>/dev/null || true)"
+    if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then
+      return 1
+    fi
+    rm -rf "$TUNNEL_LOCKDIR" 2>/dev/null
+    sleep 1
+  done
+  return 1
+}
+
+tunnel_lock_release() { rm -rf "$TUNNEL_LOCKDIR" 2>/dev/null || true; }
+
 dashboard_tunnel_running() {
   pgrep -f "cloudflared tunnel --url http://127.0.0.1:8091" >/dev/null
+}
+
+local_ok() {
+  local code
+  code="$(curl -s -o /dev/null -w '%{http_code}' -m 8 "$1" 2>/dev/null || echo 000)"
+  [[ "$code" =~ ^[234] ]]
+}
+
+public_ok() {
+  local url="$1" code
+  [ -n "$url" ] || return 1
+  code="$(curl -s -o /dev/null -w '%{http_code}' -m 20 "$url/" 2>/dev/null || echo 000)"
+  [[ "$code" =~ ^[234] ]]
+}
+
+restart_allowed() {
+  local marker="$1" now last
+  now="$(date +%s)"
+  last="$(cat "$marker" 2>/dev/null || echo 0)"
+  [ $(( now - last )) -ge 1800 ]
+}
+
+restart_tunnel() {
+  local port="$1" logfile="$2" urlfile="$3" pattern offset url
+  pattern="cloudflared tunnel --url http://127.0.0.1:$port"
+  log "restarting unhealthy tunnel on port $port"
+  if ! tunnel_lock_acquire; then
+    log "another tunnel is starting; will retry"
+    return 1
+  fi
+  pkill -f "$pattern" 2>/dev/null || true
+  sleep 1
+
+  offset="$(stat -c%s "$logfile" 2>/dev/null || echo 0)"
+  setsid /home/peak/.local/bin/cloudflared tunnel --url "http://127.0.0.1:$port" \
+    --logfile "$logfile" </dev/null >/dev/null 2>&1 9>&- &
+  disown || true
+  tunnel_lock_release
+
+  for _ in $(seq 1 45); do
+    sleep 2
+    url="$(tail -c +$((offset + 1)) "$logfile" 2>/dev/null \
+      | grep -aoE 'https://[a-z0-9.-]+\.trycloudflare\.com' | tail -1)"
+    if [ -n "$url" ]; then
+      printf '%s\n' "$url" > "$urlfile"
+      log "new tunnel URL on port $port: $url"
+      for _ in $(seq 1 15); do
+        public_ok "$url" && return 0
+        sleep 2
+      done
+      log "new tunnel URL published but not publicly reachable yet: $url"
+      return 0
+    fi
+  done
+  log "tunnel on port $port started but no URL appeared"
+  return 1
 }
 
 wait_for_dashboard() {
@@ -66,12 +144,23 @@ ensure_dashboard_tunnel() {
   wait_for_dashboard 24 || { log "dashboard not reachable yet"; return 1; }
   dashboard_tunnel_running && return 0
 
+  if ! tunnel_lock_acquire; then
+    log "another tunnel is starting; waiting"
+    return 1
+  fi
+  # Re-check after taking the lock; the watchdog may have started it.
+  if dashboard_tunnel_running; then
+    tunnel_lock_release
+    return 0
+  fi
+
   local offset
   offset="$(stat -c%s "$DASH_LOG" 2>/dev/null || echo 0)"
   log "dashboard tunnel not running; starting cloudflared"
   setsid /home/peak/.local/bin/cloudflared tunnel --url http://127.0.0.1:8091 \
-    --logfile "$DASH_LOG" </dev/null >/dev/null 2>&1 &
+    --logfile "$DASH_LOG" </dev/null >/dev/null 2>&1 9>&- &
   disown || true
+  tunnel_lock_release
 
   # Wait for a new URL to appear after the previous end of the log.
   for _ in $(seq 1 45); do
@@ -102,6 +191,58 @@ for attempt in $(seq 1 60); do
     blue="$(read_url "$BLUE_FILE")"
 
     if valid_url "$dash" && valid_url "$blue"; then
+      # A running cloudflared process can still be a dead tunnel (for example
+      # "Tunnel not found" after a quick-tunnel expires). Verify the public URL
+      # and restart that tunnel if needed.
+      if ! public_ok "$dash"; then
+        sleep 5
+        if ! public_ok "$dash"; then
+          if restart_allowed "$DASH_RESTART"; then
+            if restart_tunnel 8091 "$DASH_LOG" "$DASH_FILE"; then
+              date +%s > "$DASH_RESTART"
+              dash="$(read_url "$DASH_FILE")"
+            else
+              log "dashboard tunnel restart failed; will retry"
+              sleep 10
+              continue
+            fi
+          else
+            log "dashboard tunnel unhealthy but restart cooldown is active"
+            exit 1
+          fi
+        fi
+      fi
+
+      if ! public_ok "$blue"; then
+        sleep 5
+        if ! public_ok "$blue"; then
+          if ! local_ok "http://127.0.0.1:8100/"; then
+            log "BlueMap local server is down; waiting before touching its tunnel"
+            sleep 10
+            continue
+          fi
+          if restart_allowed "$BLUE_RESTART"; then
+            if restart_tunnel 8100 "$BLUE_LOG" "$BLUE_FILE"; then
+              date +%s > "$BLUE_RESTART"
+              blue="$(read_url "$BLUE_FILE")"
+            else
+              log "BlueMap tunnel restart failed; will retry"
+              sleep 10
+              continue
+            fi
+          else
+            log "BlueMap tunnel unhealthy but restart cooldown is active"
+            exit 1
+          fi
+        fi
+      fi
+
+      if ! valid_url "$dash" || ! valid_url "$blue"; then
+        log "tunnel URLs invalid after restart; retrying"
+        sleep 10
+        continue
+      fi
+
       want="$dash|$blue"
       have="$(cat "$STATE" 2>/dev/null || true)"
 
@@ -111,7 +252,7 @@ for attempt in $(seq 1 60); do
       fi
 
       log "publishing (attempt $attempt) dashboard=$dash bluemap=$blue"
-      if timeout 120 "$PUBLISH" --force >> "$LOG" 2>&1; then
+      if timeout 120 "$PUBLISH" --force >> "$LOG" 2>&1 9>&-; then
         printf '%s\n' "$want" > "$STATE"
         log "published successfully"
         exit 0
